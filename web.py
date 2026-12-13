@@ -396,7 +396,8 @@ async def call_claude(msgs: list) -> dict:
         global CREDIT_OUT_UNTIL
         if "credit balance is too low" in r.text.lower():
             CREDIT_OUT_UNTIL = time.time() + 300
-            _notify("credit_out", "[책 처방] Anthropic API 크레딧이 떨어졌어요. 새 대화를 막아 두었고 5분마다 다시 시험해요. 충전하면 자동으로 다시 열려요.", every=3600)
+            if not _gem_ok():  # Gemini로 넘어가면 gem_on 알림이 대신 나간다
+                _notify("credit_out", "[책 처방] Anthropic API 크레딧이 떨어졌어요. 새 대화를 막아 두었고 5분마다 다시 시험해요. 충전하면 자동으로 다시 열려요.", every=3600)
             raise RuntimeError("credit_out")
         raise RuntimeError(f"api {r.status_code}: {r.text[:200]}")
     return r.json()
