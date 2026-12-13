@@ -10,8 +10,8 @@
 <meta property="og:site_name" content="책 처방">
 <meta property="og:title" content="책 처방 · 나에게 딱 맞는 책 한 권">
 <meta property="og:description" content="질문 몇 개에 답하면 딱 맞는 책 한 권을 처방해줘요">
-<meta property="og:url" content="https://gitsemin.github.io/book-rx/">
-<meta property="og:image" content="https://gitsemin.github.io/book-rx/og.png">
+<meta property="og:url" content="https://150-230-214-14.nip.io/">
+<meta property="og:image" content="https://150-230-214-14.nip.io/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
@@ -168,6 +168,7 @@ textarea::placeholder{color:var(--mute)}
 .join p{text-wrap:balance}
 .join p+p{margin-top:-2px}
 /* 공유 시트 */
+.imgv{position:fixed;inset:0;z-index:40;background:rgba(10,20,17,.92);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:20px;opacity:0;pointer-events:none;transition:opacity .25s}.imgv.open{opacity:1;pointer-events:auto}.imgv p{margin:0;color:#fff;font-size:16px;font-weight:700;text-align:center;line-height:1.45}.imgv img{max-width:100%;max-height:68vh;max-height:68dvh;border-radius:12px;-webkit-touch-callout:default;-webkit-user-select:auto;user-select:auto}.imgv button{border:0;background:#fff;color:#111;font-weight:700;font-size:15px;padding:12px 28px;border-radius:999px}
 .scrim{position:fixed;inset:0;background:rgba(10,20,17,.5);opacity:0;pointer-events:none;transition:opacity .3s var(--ease);z-index:20}
 .sheet{position:fixed;left:50%;bottom:0;width:100%;max-width:560px;background:var(--surface);border-radius:24px 24px 0 0;padding:10px 18px calc(20px + env(safe-area-inset-bottom));transform:translate(-50%,105%);transition:transform .4s var(--ease);z-index:21}
 .open .scrim{opacity:1;pointer-events:auto}.open .sheet{transform:translate(-50%,0)}
@@ -461,9 +462,10 @@ async function save(url,btn){
     const b=await (await fetch(url)).blob();
     const file=new File([b],'처방카드.png',{type:'image/png'});
     if(navigator.canShare&&navigator.canShare({files:[file]})){await navigator.share({files:[file]});return}
+    if(INAPP){showImg(url);return}
     const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='처방카드.png';document.body.appendChild(a);a.click();a.remove();
     lab.textContent='저장했어요';setTimeout(()=>lab.textContent='카드 저장하기',1800);
-  }catch(e){if(e&&e.name==='AbortError')return;window.open(url,'_blank')}
+  }catch(e){if(e&&e.name==='AbortError')return;showImg(url)}
 }
 const IC={dl:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></svg>',
   re:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg>'};
@@ -475,21 +477,33 @@ let sheet=null;
 function openSheet(url){
   url=U(url);
   if(!sheet){
-    sheet=document.createElement('div');sheet.innerHTML='<div class="scrim"></div><div class="sheet" role="dialog" aria-label="공유하기"><div class="grab"></div><h3>카드 공유하기</h3><div class="opts"></div><button type="button" class="close">닫기</button></div>';
+    sheet=document.createElement('div');sheet.innerHTML='<div class="scrim"></div><div class="sheet" role="dialog" aria-label="공유하기"><div class="grab"></div><h3>카드 저장 · 사이트 공유</h3><div class="opts"></div><button type="button" class="close">닫기</button></div>';
     document.body.appendChild(sheet);
     sheet.querySelector('.scrim').onclick=sheet.querySelector('.close').onclick=()=>sheet.classList.remove('open');
   }
   const o=sheet.querySelector('.opts');o.innerHTML='';
   const site=location.origin+location.pathname;
   const add=(ic,t,sub,fn,href)=>{const e=document.createElement(href?'a':'button');if(href){e.href=href;e.target='_blank';e.rel='noopener'}else e.type='button';e.className='opt';e.innerHTML=ic+'<span>'+t+'</span><small>'+sub+'</small>';if(fn)e.onclick=fn;o.appendChild(e);return e};
-  add(SH.dl,'이미지 저장','사진첩이나 파일로',()=>{dl(url)});
-  if(navigator.share)add(SH.shr,'SNS로 보내기','인스타 스토리, 카톡 등',()=>{shareFile(url)});
-  const lk=add(SH.lnk,'링크 복사','책 처방 주소',()=>{copy(site,lk.querySelector('small'))});
-  add(SH.x,'X에 올리기','새 창으로 열려요',null,'https://twitter.com/intent/tweet?text='+encodeURIComponent(SHARE_TXT+' by semin')+'&url='+encodeURIComponent(site));
+  add(SH.dl,'내 카드 이미지 저장','사진첩이나 파일로',()=>{dl(url)});
+  if(navigator.share)add(SH.shr,'카드 이미지 보내기','인스타 스토리, 카톡 등',()=>{shareFile(url)});
+  const lk=add(SH.lnk,'사이트 링크 복사','책 처방 사이트 주소(내 결과는 안 담겨요)',()=>{copy(site,lk.querySelector('small'))});
+  add(SH.x,'X에 사이트 링크 올리기','책 처방 사이트를 소개해요',null,'https://twitter.com/intent/tweet?text='+encodeURIComponent(SHARE_TXT+' by semin')+'&url='+encodeURIComponent(site));
   requestAnimationFrame(()=>sheet.classList.add('open'));
 }
 async function blobOf(url){return await (await fetch(url)).blob()}
-async function dl(url){try{const b=await blobOf(url);const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='처방카드.png';document.body.appendChild(a);a.click();a.remove()}catch(e){window.open(url,'_blank')}}
+const INAPP=/Instagram|KAKAOTALK|FBAN|FBAV|NAVER\(inapp|Line\/|Daum|; wv\)/i.test(navigator.userAgent||'');
+let imgv=null;
+function showImg(url){
+  if(!imgv){imgv=document.createElement('div');imgv.className='imgv';
+    imgv.innerHTML='<p>이미지를 길게 눌러서<br>‘사진에 저장’을 골라 주세요</p><img alt="처방 카드"><button type="button">닫기</button>';
+    imgv.querySelector('button').onclick=()=>imgv.classList.remove('open');document.body.appendChild(imgv)}
+  imgv.querySelector('img').src=url;requestAnimationFrame(()=>imgv.classList.add('open'));
+}
+async function dl(url){
+  if(INAPP){showImg(url);return}
+  try{const b=await blobOf(url);const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='처방카드.png';document.body.appendChild(a);a.click();a.remove();
+    if(sheet){const sm=sheet.querySelector('.opt small');if(sm){sm.textContent='저장했어요';setTimeout(()=>sm.textContent='사진첩이나 파일로',2000)}}
+  }catch(e){showImg(url)}}
 async function shareFile(url){
   try{const b=await blobOf(url);const file=new File([b],'처방카드.png',{type:'image/png'});
     if(navigator.canShare&&navigator.canShare({files:[file]}))await navigator.share({files:[file],text:SHARE_TXT+' by semin',url:location.origin+location.pathname});
@@ -527,7 +541,7 @@ function card(url){
   const paper=document.createElement('div');paper.className='paper';
   const img=document.createElement('img');img.alt='처방 카드';let rn=0;img.onerror=()=>{if(rn<4){rn++;setTimeout(()=>{img.src=url+'?r='+rn},1200*rn)}};const tv=/\/card\/w_[^/]+\.png$/.test(url)||/preview_sample\.png$/.test(url)?url.replace(/\.png$/,'.t.png'):url;let tf=tv===url;img.onerror=()=>{if(!tf){tf=true;img.classList.add('full');img.src=url;return}if(rn<4){rn++;setTimeout(()=>{img.src=url+'?r='+rn},1200*rn)}};img.src=tv;paper.appendChild(img);slot.appendChild(paper);w.appendChild(slot);
     const a=document.createElement('div');a.className='acts';
-  const sv=document.createElement('button');sv.type='button';sv.className='btn pri';sv.innerHTML=SH.shr+'<span>공유하기</span>';sv.onclick=()=>openSheet(url);
+  const sv=document.createElement('button');sv.type='button';sv.className='btn pri';sv.innerHTML=SH.shr+'<span>저장 · 공유하기</span>';sv.onclick=()=>openSheet(url);
   const more=document.createElement('button');more.type='button';more.className='btn sec';more.innerHTML=IC.re+'<span>다른 책으로 한 번 더</span>';more.onclick=()=>{a.remove();tip.remove();jn.remove();en.remove();bl.remove();ab.remove();coachSlot=null;send('다른 책')};
   const again=document.createElement('button');again.type='button';again.className='btn ghost';again.textContent='처음부터 다시';again.onclick=restart;
   const coach=document.createElement('div');coach.className='coach';w.appendChild(coach);coachSlot=coach;
