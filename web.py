@@ -259,6 +259,14 @@ def run_tool(name: str, args: dict, ctx: dict):
                 (CARDS / fname.replace(".png", ".t.png")).write_bytes(png[1])
                 png = png[0]
             (CARDS / fname).write_bytes(png)
+            try:  # 어떤 책이 처방됐는지 남긴다(이름은 안 남김). 대시보드가 이 파일을 읽는다.
+                LOGDIR.mkdir(exist_ok=True)
+                with (LOGDIR / "cards.jsonl").open("a", encoding="utf-8") as _f:
+                    _f.write(json.dumps({"day": _today(), "t": time.strftime("%H:%M:%S", time.gmtime(time.time() + 9 * 3600)),
+                                         "file": fname, "book": a["book"], "author": a["author"], "tags": a["tags"],
+                                         "keyword": a["keyword"], "diagnosis": a["diagnosis"]}, ensure_ascii=False) + chr(10))
+            except Exception:
+                pass
             return "카드를 화면에 보여 줬어. 마무리 한 문장만 해.", "/card/" + fname
         return "알 수 없는 도구예요.", None
     except Exception as e:  # 도구 오류는 대화를 끊지 않는다
