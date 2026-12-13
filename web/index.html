@@ -538,10 +538,10 @@ function card(url){
   const vb=document.createElement('button');vb.type='button';vb.className='btn pri';vb.setAttribute('data-vooy','');vb.innerHTML='부이에서 매주 처방받기 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17L17 7M9 7h8v8"/></svg>';
   jn.appendChild(vb);w.appendChild(jn);vlFill(jn);
   const en=document.createElement('section');en.className='enter';
-  en.innerHTML='<h3>부이 초대권 받아 가세요</h3><p>부이는 지금 초대 코드가 있어야 가입할 수 있어요. 이메일을 남겨 주신 분 중 3분을 추첨해서 초대권을 보내 드려요. 당첨되신 분께만 개별로 메일을 드리고, 아래 칸에 이메일을 입력하면 끝나요.</p><div class="row"><input type="email" inputmode="email" autocomplete="email" placeholder="이메일 주소" aria-label="이메일 주소"><button type="button" class="esub">입력하기</button></div><label><input type="checkbox"><span>추첨 결과를 알리는 데에만 이메일을 쓰고, 끝나면 지워요. 대화 내용과는 연결해서 저장하지 않아요.</span></label><div class="msg" role="status"></div>';
+  en.innerHTML='<h3>부이 초대권 받아 가세요</h3><p>현재 Vooy는 초대권이 있어야 이용할 수 있어요. 초대권이 3장 남아서, 원하시는 분은 여기 메일을 입력해 주시면 랜덤으로 초대장을 보내드리겠습니다 :)</p><div class="row"><input type="email" inputmode="email" autocomplete="email" placeholder="이메일 주소" aria-label="이메일 주소"><button type="button" class="esub">입력하기</button></div><label><input type="checkbox"><span>메일은 초대장을 보내는 용도로만 활용되고, 발송이 끝나면 삭제해요. 대화 내용과는 연결해서 저장하지 않아요.</span></label><div class="msg" role="status"></div>';
   const ei=en.querySelector('input[type=email]'),ec=en.querySelector('label input'),eb=en.querySelector('.esub'),em=en.querySelector('.msg');
   const eSaved=LS.get('bx_enter');
-  if(eSaved){en.innerHTML='<h3>입력했어요</h3><p>추첨 결과는 적어 주신 이메일로 알려 드려요.</p>'}
+  if(eSaved){en.innerHTML='<h3>입력했어요</h3><p>당첨되시면 적어 주신 메일로 초대장을 보내드릴게요 :)</p>'}
   else eb.onclick=async()=>{
     em.className='msg';em.textContent='';
     const v=ei.value.trim();
@@ -549,7 +549,7 @@ function card(url){
     if(!ec.checked){em.className='msg err';em.textContent='안내에 체크해 주세요';return}
     eb.disabled=true;
     try{const r=await fetch(API+'/api/enter',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({email:v,consent:true})});
-      if(r.ok){LS.set('bx_enter',1);en.innerHTML='<h3>입력했어요</h3><p>추첨 결과는 적어 주신 이메일로 알려 드려요.</p>'}
+      if(r.ok){LS.set('bx_enter',1);en.innerHTML='<h3>입력했어요</h3><p>당첨되시면 적어 주신 메일로 초대장을 보내드릴게요 :)</p>'}
       else{em.className='msg err';em.textContent=r.status===429?'오늘은 더 입력할 수 없어요':'이메일 주소를 다시 확인해 주세요';eb.disabled=false}
     }catch(e){em.className='msg err';em.textContent='연결이 불안정해요. 잠시 뒤 다시 눌러 주세요';eb.disabled=false}
   };
