@@ -239,6 +239,7 @@ def run_tool(name: str, args: dict, ctx: dict):
         if name == "prescription_card":
             a = {k: str(args.get(k, "") or "") for k in ("book", "author", "quote", "diagnosis", "action", "side_effect",
                                                         "advice", "fact_line", "tags", "evidence", "keyword", "name", "meaning")}
+            _tc = time.time()
             T._log("web_card", user_name=a["name"], **{k: v for k, v in a.items() if k != "name"})
             global _POOL
             import concurrent.futures as cf
@@ -263,7 +264,7 @@ def run_tool(name: str, args: dict, ctx: dict):
                 LOGDIR.mkdir(exist_ok=True)
                 with (LOGDIR / "cards.jsonl").open("a", encoding="utf-8") as _f:
                     _f.write(json.dumps({"day": _today(), "t": time.strftime("%H:%M:%S", time.gmtime(time.time() + 9 * 3600)),
-                                         "file": fname, "book": a["book"], "author": a["author"], "tags": a["tags"],
+                                         "file": fname, "sid": ctx.get("sid", ""), "ms": int((time.time() - _tc) * 1000), "book": a["book"], "author": a["author"], "tags": a["tags"],
                                          "keyword": a["keyword"], "diagnosis": a["diagnosis"]}, ensure_ascii=False) + chr(10))
             except Exception:
                 pass
@@ -273,6 +274,7 @@ def run_tool(name: str, args: dict, ctx: dict):
         if name == "prescription_card":
             T._log("card_fail", err=repr(e)[:200])
             return "카드를 만들지 못했어. 같은 도구를 다시 부르지 말고, 사과 한 문장과 함께 '다시 해 볼래?'라고만 물어봐.", None
+        _evlog({"src": "srv", "k": "tool_fail", "tool": name, "sid": ctx.get("sid", ""), "err": repr(e)[:160]})
         return f"도구가 실패했어요: {str(e)[:80]}. 그 부분만 빼고 계속해.", None
 
 
@@ -293,6 +295,83 @@ def _chatlog(rec: dict):
             f.write(json.dumps(rec, ensure_ascii=False) + chr(10))
     except Exception:
         pass
+
+
+import re as _re
+
+
+def _dev(ua: str) -> dict:
+    """UA 문자열을 기기 종류로 줄인다(원문은 160자만 남김)."""
+    u = ua or ""
+    os_ = "ios" if _re.search(r"iPhone|iPad|iPod", u) else "android" if "Android" in u else "windows" if "Windows" in u else "mac" if "Macintosh" in u else "linux" if "Linux" in u else "?"
+    inapp = ("instagram" if "Instagram" in u else "kakao" if "KAKAOTALK" in u else "facebook" if _re.search(r"FBAN|FBAV", u) else
+             "naver" if "NAVER(inapp" in u else "line" if "Line/" in u else "")
+    br = ("edge" if "Edg/" in u else "samsung" if "SamsungBrowser" in u else "chrome" if ("Chrome/" in u or "CriOS" in u) else
+          "firefox" if "Firefox" in u else "safari" if "Safari" in u else "?")
+    bot = bool(_re.search(r"bot|crawl|spider|preview|HeadlessChrome|Playwright", u, _re.I))
+    return {"os": os_, "br": br, "inapp": inapp, "mobile": bool(_re.search(r"Mobi|iPhone|Android", u)), "bot": bot, "ua": u[:160]}
+
+
+def _ctx(request: Request) -> dict:
+    h = request.headers
+    ref = h.get("referer", "") or h.get("origin", "")
+    try:
+        from urllib.parse import urlparse
+        ref = urlparse(ref).netloc
+    except Exception:
+        ref = ""
+    return {**_dev(h.get("user-agent", "")), "lang": (h.get("accept-language", "") or "")[:12], "ref": ref[:60]}
+
+
+_EVCAP = 60_000_000  # 하루 이벤트 파일 상한(디스크 보호)
+_EVRATE: dict = {}
+
+
+def _evlog(rec: dict):
+    """화면·서버 이벤트를 logs/events-날짜.jsonl 에 쌓는다."""
+    try:
+        LOGDIR.mkdir(exist_ok=True)
+        p = LOGDIR / ("events-" + _today() + ".jsonl")
+        if p.exists() and p.stat().st_size > _EVCAP:
+            return
+        rec = {"ts": int(time.time()), "kst": time.strftime("%H:%M:%S", time.gmtime(time.time() + 9 * 3600)), **rec}
+        with p.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(rec, ensure_ascii=False) + chr(10))
+    except Exception:
+        pass
+
+
+async def ev(request: Request):
+    """브라우저가 보내는 사용 기록(sendBeacon/fetch keepalive, text/plain). 항상 204로 답한다."""
+    from starlette.responses import Response
+    try:
+        ip = _ip(request)
+        now = time.time()
+        w = _EVRATE.get(ip)
+        if not w or now - w[0] > 60:
+            w = _EVRATE[ip] = [now, 0]
+        w[1] += 1
+        if w[1] > 300 or len(_EVRATE) > 5000 and w[1] > 1:
+            return Response(status_code=204)
+        raw = (await request.body())[:16000]
+        d = json.loads(raw.decode("utf-8", "ignore"))
+        evs = d.get("evs") if isinstance(d, dict) else None
+        if not isinstance(evs, list):
+            return Response(status_code=204)
+        base = {"src": "web", "cid": str(d.get("cid", ""))[:16], "pv": str(d.get("pv", ""))[:10], "nv": d.get("nv") if isinstance(d.get("nv"), int) else 0,
+                "ip": _iph(ip)}
+        first = not _EVRATE.get("seen_" + base["pv"])
+        for e in evs[:40]:
+            if not isinstance(e, dict) or not isinstance(e.get("k"), str):
+                continue
+            rec = {k: (v if isinstance(v, (int, float, bool)) or v is None else str(v)[:120]) for k, v in list(e.items())[:24] if isinstance(k, str) and len(k) <= 20}
+            _evlog({**base, **rec})
+        if first and len(_EVRATE) < 5000:
+            _EVRATE["seen_" + base["pv"]] = 1
+            _evlog({**base, "k": "srv_ctx", **_ctx(request)})
+    except Exception:
+        pass
+    return Response(status_code=204)
 
 
 def _cost(u: dict) -> float:
@@ -347,12 +426,20 @@ async def _gem(msgs: list) -> dict:
 async def call_llm(msgs: list) -> dict:
     """Claude를 먼저 쓰고, 크레딧이 없으면 Gemini로 넘긴다."""
     if (FORCE_GEMINI or _credit_out()) and _gem_ok():
-        return await _gem(msgs)
+        r = await _gem(msgs)
+        r["_via"] = "gemini"
+        return r
     try:
-        return await call_claude(msgs)
+        r = await call_claude(msgs)
+        r["_via"] = "claude"
+        return r
     except RuntimeError as e:
         if str(e) == "credit_out" and _gem_ok():
-            return await _gem(msgs)
+            _evlog({"src": "srv", "k": "fallback_gemini", "why": "credit_out"})
+            r = await _gem(msgs)
+            r["_via"] = "gemini_fb"
+            return r
+        _evlog({"src": "srv", "k": "llm_fail", "err": repr(e)[:150]})
         raise
 
 
@@ -375,25 +462,32 @@ async def chat(request: Request):
     if not _key():
         return JSONResponse({"error": "서버 설정이 아직 끝나지 않았어요."}, status_code=503)
     if _credit_out() and not _gem_ok():
+        _evlog({"src": "srv", "k": "reject", "why": "credit_out_closed", "ip": _iph(_ip(request))})
         return JSONResponse({"error": "지금 AI 사용료가 바닥나서 잠깐 닫았어. 개발자가 채워 두면 바로 다시 열려. 조금 뒤에 다시 와 줘!"}, status_code=429)
     if _over_cap():
+        _evlog({"src": "srv", "k": "reject", "why": "daily_cap", "ip": _iph(_ip(request))})
         return JSONResponse({"error": "오늘 쓸 수 있는 AI 사용료를 다 썼어요. 개발자가 파산하지 않게 오늘은 서버를 닫았어. 밤 12시 지나고 다시 와 줘!"}, status_code=429)
     _gc()
     sid = str(data.get("sid", ""))
     text = str(data.get("text", "")).strip()[:1500]
     ip = _ip(request)
+    t_req = time.time()
+    _cx = _ctx(request)
     s = SESSIONS.get(sid)
     if s is None:
         day_ips = _usage_load().get(_today(), {}).get("ips", {})
         if ip not in EXEMPT_IPS and day_ips.get(ip, 0) >= IP_SESSIONS_PER_DAY:
+            _evlog({"src": "srv", "k": "reject", "why": "ip_daily_limit", "ip": _iph(ip), **_cx})
             return JSONResponse({"error": "한 사람이 하루에 받을 수 있는 처방은 여기까지야. 밤 12시 지나면 다시 받을 수 있어!"}, status_code=429)
         sid = secrets.token_urlsafe(10)
-        s = SESSIONS[sid] = {"msgs": [], "t": time.time(), "ip": ip, "turns": 0}
+        s = SESSIONS[sid] = {"msgs": [], "t": time.time(), "ip": ip, "turns": 0, "sid": sid, "t0": time.time(), "cx": _cx}
+        _evlog({"src": "srv", "k": "session_new", "sid": sid, "ip": _iph(ip), "dayn": _usage_load().get(_today(), {}).get("sessions", 0), **_cx})
         _usage_add(sessions=0 if ip in EXEMPT_IPS else 1, ip=ip)
         text = text or "시작"
     if not text:
         return JSONResponse({"error": "empty"}, status_code=400)
     if s["turns"] >= MAX_TURNS:
+        _evlog({"src": "srv", "k": "reject", "why": "max_turns", "sid": sid, "ip": _iph(ip)})
         return JSONResponse({"error": "이 대화는 여기까지야. 새로 시작해 줘!"}, status_code=429)
     s["turns"] += 1
     s["t"] = time.time()
@@ -405,13 +499,24 @@ async def chat(request: Request):
     msgs.append({"role": "user", "content": text})
     out = []
     tcalls = []
+    llm = []
+    _gap = round(t_req - s.get("lt", t_req), 1) if s.get("lt") else 0
+    s["lt"] = t_req
+
+    def _m(err=False):
+        """이 턴의 측정값: 걸린 시간, 모델별 호출, 토큰·비용, 앞 턴과의 간격, 세션 나이."""
+        m = {"ms": int((time.time() - t_req) * 1000), "gap": _gap, "age": int(t_req - s.get("t0", t_req)), "llm": llm,
+             "cost": round(sum(x.get("cost", 0) for x in llm), 4), "len": len(text), "msgs": len(msgs)}
+        if s["turns"] == 1:
+            m["cx"] = s.get("cx") or _cx
+        return m
     if s["turns"] == 1 and text == "시작":
         # 첫 인사는 고정 문구라 모델을 부르지 않고 바로 보여 준다
         greet = ["안녕! 질문 4~5개에만 답하면 네게 딱 필요한 책 한 권을 처방해줄게.", "먼저 이름(별명도 좋아)이랑 나이를 가볍게 알려줄래?"]
         msgs.append({"role": "assistant", "content": [{"type": "text", "text": BLANK.join(greet)}]})
         out = [{"type": "text", "text": g} for g in greet]
         _sess_save()
-        _chatlog({"sid": sid, "ip": _iph(ip), "turn": s["turns"], "user": text, "parts": out, "tools": []})
+        _chatlog({"sid": sid, "ip": _iph(ip), "turn": s["turns"], "user": text, "parts": out, "tools": [], **_m()})
         return JSONResponse({"sid": sid, "parts": out})
     try:
         for _ in range(8):
@@ -424,7 +529,12 @@ async def chat(request: Request):
             if isinstance(last["content"], str):
                 last["content"] = [{"type": "text", "text": last["content"]}]
             last["content"][-1]["cache_control"] = {"type": "ephemeral"}
+            _t1 = time.time()
             res = await call_llm(msgs)
+            _u = res.get("usage", {}) or {}
+            llm.append({"via": res.get("_via", "?"), "ms": int((time.time() - _t1) * 1000), "in": _u.get("input_tokens", 0), "out": _u.get("output_tokens", 0),
+                        "cr": _u.get("cache_read_input_tokens", 0), "cw": _u.get("cache_creation_input_tokens", 0), "cost": round(_cost(_u), 5),
+                        "stop": res.get("stop_reason", "")})
             if s.get("ip") not in EXEMPT_IPS:
                 _usage_add(cost=_cost(res.get("usage", {})))
             blocks = res.get("content", [])
@@ -454,8 +564,9 @@ async def chat(request: Request):
                     pm = str(u.get("input", {}).get("message", "")).strip()
                     if pm:
                         out.append({"type": "text", "text": pm})
+                _t2 = time.time()
                 txt, card = await asyncio.to_thread(run_tool, u["name"], u.get("input", {}), s)
-                tcalls.append({"tool": u["name"], "input": u.get("input", {}), "result": txt[:1500], "card": card})
+                tcalls.append({"tool": u["name"], "input": u.get("input", {}), "result": txt[:1500], "card": card, "ms": int((time.time() - _t2) * 1000)})
                 if card:
                     out.append({"type": "card", "url": card})
                     cm = str(u.get("input", {}).get("commentary", "")).strip()
@@ -470,14 +581,14 @@ async def chat(request: Request):
         while msgs and msgs[-1]["role"] == "assistant" and any(b.get("type") == "tool_use" for b in (msgs[-1]["content"] if isinstance(msgs[-1]["content"], list) else [])):
             msgs.pop()
         _sess_save()
-        _chatlog({"sid": sid, "ip": _iph(ip), "turn": s["turns"], "user": text, "error": repr(e)[:300], "tools": tcalls})
+        _chatlog({"sid": sid, "ip": _iph(ip), "turn": s["turns"], "user": text, "error": repr(e)[:300], "tools": tcalls, **_m()})
         if _credit_out() and not _gem_ok():
             return JSONResponse({"sid": sid, "error": "지금 AI 사용료가 바닥나서 잠깐 닫았어. 개발자가 채워 두면 바로 다시 열려. 조금 뒤에 다시 와 줘!"}, status_code=429)
         return JSONResponse({"sid": sid, "error": "지금 잠깐 막혔어. 조금 있다가 다시 보내 줘."}, status_code=502)
     _sess_save()
     if out and out[-1].get("type") == "text" and "결과를 볼래요" in out[-1]["text"]:
         out.append({"type": "choices", "options": ["더 얘기해볼래요", "결과 볼래요"]})
-    _chatlog({"sid": sid, "ip": _iph(ip), "turn": s["turns"], "user": text, "parts": out, "tools": tcalls})
+    _chatlog({"sid": sid, "ip": _iph(ip), "turn": s["turns"], "user": text, "parts": out, "tools": tcalls, **_m()})
     return JSONResponse({"sid": sid, "parts": out})
 
 
@@ -541,6 +652,7 @@ app = Starlette(middleware=[Middleware(CORSMiddleware, allow_origins=CORS_ORIGIN
     Route("/", index),
     Route("/api/chat", chat, methods=["POST"]),
     Route("/api/enter", enter, methods=["POST"]),
+    Route("/api/ev", ev, methods=["POST"]),
     Route("/card/{name}", serve_card),
     Route("/og.png", og),
     Route("/health", health),
