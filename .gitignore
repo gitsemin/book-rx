@@ -1,0 +1,11 @@
+.env
+.venv/
+__pycache__/
+*.pyc
+cards/
+logs/
+usage.json
+sessions.json
+entries.jsonl
+*.log
+fonts/
