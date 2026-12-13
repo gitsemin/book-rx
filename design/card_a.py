@@ -154,19 +154,38 @@ def render_card(book, author, quote, diagnosis, action, side_effect, library='',
     ct = 166
     y1 = ct + im.height + 46
     ly = y1 + 34
-    action = _clip(action, kopub(28, 'Bold'), 660, 3)
+    # '이 책이 주는 답': 잘라 내지 않는다. 글자를 줄여 가며(37→22) 세 줄, 그래도 넘치면 네 줄까지 허용한다
     fs_a = 37
-    while fs_a > 28 and len(wrap_lines(action, kopub(fs_a, 'Bold'), 660, 0, 9)) > 2:
+    while True:
+        _n = len(wrap_lines(action, kopub(fs_a, 'Bold'), 660, 0, 12) or [action] * 12)
+        if _n <= (2 if fs_a > 28 else 3 if fs_a > 25 else 4) or fs_a <= 22:
+            break
         fs_a -= 1
     fa = kopub(fs_a, 'Bold')
-    action = _clip(action, fa, 660, 3)
-    n_act = len(wrap_lines(action, fa, 660, 0, 3) or [action])
+    action = _clip(action, fa, 660, 4)
+    n_act = len(wrap_lines(action, fa, 660, 0, 4) or [action])
     y2 = ly + 38 + int(fs_a * 1.46) * max(n_act, 2) + 30
+    # 아래 두 칸(근거·부작용)도 두 줄을 넘으면 세 줄까지 쓴다
+    _cf = sans(24, 'Bold')
+    _cc = 1 + (1 if fact_line else 0)
+    _cw = (X1 - X0 - 40 * (_cc - 1)) // _cc
+    n_col = 2
+    for _t, _f in ([(fact_line, sans(24, 'Bold'))] if fact_line else []) + [(side_effect, sans(22, 'SemiBold'))]:
+        if wrap_lines(_t, _f, _cw, 0, 2) is None:
+            n_col = 3
+    _clh = int(_cf.size * 1.4)
     if advice:
         # 조언 줄 수까지 계산해 카드 아래 여백이 모자라면 표지를 조금 줄인다
         advice = _clip(advice, kopub(22, 'Medium'), X1 - X0, 3)
         n_adv = min(3, len(wrap_lines(advice, kopub(24, 'Medium'), X1 - X0, 0, 6) or [0, 0, 0]))
-        while cw > 250 and (y2 + 26 + 38 + 2 * int(sans(24, 'Bold').size * 1.4) + 22 + 54 + n_adv * int(24 * 1.4)) > 1280 - 46:
+        while cw > 200 and (y2 + 26 + 38 + n_col * _clh + 22 + 54 + n_adv * int(24 * 1.4)) > 1280 - 46:
+            cw -= 10
+            im = cover_img(c, cw)
+            y1 = ct + im.height + 46
+            ly = y1 + 34
+            y2 = ly + 38 + int(fs_a * 1.46) * max(n_act, 2) + 30
+    elif library:
+        while cw > 200 and (y2 + 26 + 38 + n_col * _clh + 30) > 1280 - 30 - 108 - 34:
             cw -= 10
             im = cover_img(c, cw)
             y1 = ct + im.height + 46
@@ -260,7 +279,7 @@ def render_card(book, author, quote, diagnosis, action, side_effect, library='',
 
     _perf(cv, y1, cb[0], cb[2])
     cv.text((X0, ly), '이 책이 주는 답', sans(21, 'Bold'), AC, 1.2)
-    para(cv, X0, ly + 38, action, fa, INK, 660, int(fs_a * 1.46), 0, 3)
+    para(cv, X0, ly + 38, action, fa, INK, 660, int(fs_a * 1.46), 0, 4)
     try:
         from PIL import Image as _PI
         _st = _PI.open(pathlib.Path(__file__).with_name('stamp_buy') / 'stamp_A_line.png').convert('RGBA').resize((150, 150), _PI.LANCZOS)
@@ -279,9 +298,9 @@ def render_card(book, author, quote, diagnosis, action, side_effect, library='',
     for k, (lab, txt, f) in enumerate(cols):
         xx = X0 + k * (col + gap)
         cv.text((xx, yb), lab, sans(20, 'SemiBold'), AC, 1)
-        para(cv, xx, yb + 38, _clip(txt, f, col, 2), f, INK, col, int(f.size * 1.4), 0, 2)
+        para(cv, xx, yb + 38, _clip(txt, f, col, n_col), f, INK, col, int(f.size * 1.4), 0, n_col)
     if advice and not library:
-        hy = yb + 38 + 2 * int(sans(24, 'Bold').size * 1.4) + 22
+        hy = yb + 38 + n_col * _clh + 22
         cv.rect([X0, hy, X1, hy], (176, 184, 178))
         cv.text((X0, hy + 20), '이 책이 건네는 조언', sans(20, 'SemiBold'), AC, 1)
         fs_v = 26
