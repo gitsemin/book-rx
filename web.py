@@ -30,6 +30,7 @@ if _env.exists():
 
 import tools as T  # noqa: E402
 import gemini_fallback as G  # noqa: E402
+import runyour_llm as RY  # noqa: E402
 
 MODEL = os.environ.get("WEB_MODEL", "claude-sonnet-5-5")
 DAILY_CAP = float(os.environ.get("DAILY_CAP_USD", "10"))
@@ -396,13 +397,14 @@ async def call_claude(msgs: list) -> dict:
         global CREDIT_OUT_UNTIL
         if "credit balance is too low" in r.text.lower():
             CREDIT_OUT_UNTIL = time.time() + 300
-            if not _gem_ok():  # Gemini로 넘어가면 gem_on 알림이 대신 나간다
+            if not _fallback_ok():  # 대체 AI로 넘어가면 gem_on 알림이 대신 나간다
                 _notify("credit_out", "[책 처방] Anthropic API 크레딧이 떨어졌어요. 새 대화를 막아 두었고 5분마다 다시 시험해요. 충전하면 자동으로 다시 열려요.", every=3600)
             raise RuntimeError("credit_out")
         raise RuntimeError(f"api {r.status_code}: {r.text[:200]}")
     return r.json()
 
 
+GEMINI_FIRST = os.environ.get("GEMINI_FIRST", "1") != "0"  # 기본: Gemini 먼저
 FORCE_GEMINI = os.environ.get("FORCE_GEMINI") == "1"  # 시험용: Claude를 건너뛰고 Gemini만 쓴다
 GEM_OUT_UNTIL = 0.0  # Gemini 무료 한도에 걸리면 이 시각까지 쉰다
 
@@ -413,7 +415,8 @@ def _gem_ok() -> bool:
 
 async def _gem(msgs: list) -> dict:
     global GEM_OUT_UNTIL
-    _notify("gem_on", "[책 처방] Claude 크레딧이 없어서 Gemini(무료)로 답하고 있어요. 충전하면 자동으로 Claude로 돌아와요.", every=3600)
+    if _credit_out():
+        _notify("gem_on", "[책 처방] Claude 크레딧이 없어서 Gemini(무료)로 답하고 있어요. 충전하면 자동으로 Claude로 돌아와요.", every=3600)
     try:
         return await G.call_gemini(SYSTEM, TOOLS, msgs)
     except RuntimeError as e:
@@ -424,24 +427,54 @@ async def _gem(msgs: list) -> dict:
         raise
 
 
+RY_OUT_UNTIL = 0.0  # RunYour가 연속으로 막히면 이 시각까지 쉰다
+LLM_ORDER = [x.strip() for x in os.environ.get("LLM_ORDER", "claude,runyour,gemini").split(",") if x.strip()]
+
+
+def _ry_ok() -> bool:
+    return RY.available() and time.time() >= RY_OUT_UNTIL
+
+
+def _fallback_ok() -> bool:
+    return _gem_ok() or _ry_ok()
+
+
 async def call_llm(msgs: list) -> dict:
-    """Claude를 먼저 쓰고, 크레딧이 없으면 Gemini로 넘긴다."""
-    if (FORCE_GEMINI or _credit_out()) and _gem_ok():
-        r = await _gem(msgs)
-        r["_via"] = "gemini"
-        return r
-    try:
-        r = await call_claude(msgs)
-        r["_via"] = "claude"
-        return r
-    except RuntimeError as e:
-        if str(e) == "credit_out" and _gem_ok():
-            _evlog({"src": "srv", "k": "fallback_gemini", "why": "credit_out"})
-            r = await _gem(msgs)
-            r["_via"] = "gemini_fb"
-            return r
-        _evlog({"src": "srv", "k": "llm_fail", "err": repr(e)[:150]})
-        raise
+    """LLM_ORDER 순서(기본 claude → runyour → gemini)로 시도하고, 막히면 다음으로 넘긴다."""
+    global RY_OUT_UNTIL
+    order = ["gemini"] if FORCE_GEMINI else LLM_ORDER
+    last = None
+    for p in order:
+        try:
+            if p == "claude":
+                if _credit_out():
+                    continue
+                r = await call_claude(msgs)
+                r["_via"] = "claude"
+                return r
+            if p == "runyour":
+                if not _ry_ok():
+                    continue
+                try:
+                    r = await RY.call_runyour(SYSTEM, TOOLS, msgs)
+                except RuntimeError as e:
+                    RY_OUT_UNTIL = time.time() + 120
+                    raise
+                r["_via"] = "runyour"
+                if _credit_out():
+                    _notify("ry_on", "[책 처방] Claude 크레딧이 없어서 RunYour(luna)로 답하고 있어요. 충전하면 자동으로 Claude로 돌아와요.", every=3600)
+                return r
+            if p == "gemini":
+                if not _gem_ok():
+                    continue
+                r = await _gem(msgs)
+                r["_via"] = "gemini"
+                return r
+        except RuntimeError as e:
+            last = e
+            _evlog({"src": "srv", "k": "llm_step_fail", "provider": p, "err": repr(e)[:150]})
+    _evlog({"src": "srv", "k": "llm_fail", "err": repr(last)[:150] if last else "no_provider"})
+    raise last if last else RuntimeError("credit_out")
 
 
 def _ip(request: Request) -> str:
@@ -462,7 +495,7 @@ async def chat(request: Request):
         return JSONResponse({"error": "bad request"}, status_code=400)
     if not _key():
         return JSONResponse({"error": "서버 설정이 아직 끝나지 않았어요."}, status_code=503)
-    if _credit_out() and not _gem_ok():
+    if _credit_out() and not _fallback_ok():
         _evlog({"src": "srv", "k": "reject", "why": "credit_out_closed", "ip": _iph(_ip(request))})
         return JSONResponse({"error": "지금 AI 사용료가 바닥나서 잠깐 닫았어. 개발자가 채워 두면 바로 다시 열려. 조금 뒤에 다시 와 줘!"}, status_code=429)
     if _over_cap():
@@ -583,7 +616,7 @@ async def chat(request: Request):
             msgs.pop()
         _sess_save()
         _chatlog({"sid": sid, "ip": _iph(ip), "turn": s["turns"], "user": text, "error": repr(e)[:300], "tools": tcalls, **_m()})
-        if _credit_out() and not _gem_ok():
+        if _credit_out() and not _fallback_ok():
             return JSONResponse({"sid": sid, "error": "지금 AI 사용료가 바닥나서 잠깐 닫았어. 개발자가 채워 두면 바로 다시 열려. 조금 뒤에 다시 와 줘!"}, status_code=429)
         return JSONResponse({"sid": sid, "error": "지금 잠깐 막혔어. 조금 있다가 다시 보내 줘."}, status_code=502)
     _sess_save()
