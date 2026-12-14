@@ -112,14 +112,24 @@ async def call_gemini(system: str, tools: list, msgs: list) -> dict:
     r = None
     limited = False
     now = time.time()
+    t0 = now
     order = [MODEL] if MODEL else MODELS
     # 쉬는 중인 모델은 뒤로 미룬다(전부 쉬는 중이면 그대로 다 시도)
     order = [m for m in order if _COOL.get(m, 0) <= now] + [m for m in order if _COOL.get(m, 0) > now]
-    async with httpx.AsyncClient(timeout=60) as c:
+    async with httpx.AsyncClient(timeout=httpx.Timeout(40, connect=10)) as c:
         for rnd in range(3):  # 모델 전체가 잠깐 과부하면 쉬었다가 한 바퀴 더
             transient = False
             for m in order:
-                r = await c.post(URL % m, headers=headers, json=body)
+                if time.time() - t0 > 80:  # 전체 대기가 너무 길어지면 그만
+                    break
+                try:
+                    r = await c.post(URL % m, headers=headers, json=body)
+                except httpx.TimeoutException:
+                    # 한 모델이 멈추면 다음 모델로 넘어간다(전부 멈추면 아래에서 오류)
+                    transient = True
+                    _COOL[m] = time.time() + 120
+                    r = None
+                    continue
                 if r.status_code == 200:
                     break
                 if r.status_code == 429:
@@ -134,12 +144,14 @@ async def call_gemini(system: str, tools: list, msgs: list) -> dict:
                     _COOL[m] = time.time() + 3600
                     continue
                 raise RuntimeError("gemini %s: %s" % (r.status_code, r.text[:200]))
-            if r.status_code == 200 or not transient:
+            if (r is not None and r.status_code == 200) or not transient or time.time() - t0 > 70:
                 break
             await asyncio.sleep(2 + rnd * 2)
     if r is None or r.status_code != 200:
         if limited:
             raise RuntimeError("gemini_limit")
+        if r is None:
+            raise RuntimeError("gemini_timeout")
         raise RuntimeError("gemini %s: %s" % (getattr(r, "status_code", "?"), getattr(r, "text", "")[:200]))
     d = r.json()
     cand = (d.get("candidates") or [{}])[0]
